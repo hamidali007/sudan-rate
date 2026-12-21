@@ -330,7 +330,7 @@ class _HomePageState extends State<HomePage> {
             const Text('حاسبة التحويل', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
-              value: selectedCode,
+              initialValue: selectedCode,
               decoration: const InputDecoration(labelText: 'العملة', border: OutlineInputBorder()),
               items: [for (final c in currencies) DropdownMenuItem(value: c.code, child: Text('${c.flag} ${c.name}'))],
               onChanged: (v) => setState(() => selectedCode = v ?? 'SAR'),
