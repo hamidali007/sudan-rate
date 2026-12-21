@@ -317,7 +317,7 @@ class _HomePageState extends State<HomePage> {
             ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
-              initialValue: selectedCode,
+              value: selectedCode,
               decoration: const InputDecoration(
                 labelText: 'العملة',
                 border: OutlineInputBorder(),
