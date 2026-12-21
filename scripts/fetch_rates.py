@@ -120,33 +120,58 @@ def main():
             }))"""
         )
 
-        candidates = [
-            item for item in links
-            if "/archives/" in item["href"]
-            and re.search(
+        seen = set()
+        candidates = []
+        for item in links:
+            if item["href"] in seen:
+                continue
+            seen.add(item["href"])
+            if "/archives/" in item["href"] and re.search(
                 r"أسعار.*العملات|الدولار.*السودان|سعر الدولار",
                 item["text"]
-            )
-        ]
+            ):
+                candidates.append(item)
 
         if not candidates:
             raise RuntimeError(
                 "لم نعثر على مقال أسعار العملات في نتائج البحث"
             )
 
-        article_url = candidates[0]["href"]
-
-        page.goto(
-            article_url,
-            wait_until="domcontentloaded",
-            timeout=90000
-        )
-
-        page.wait_for_timeout(2000)
-        text = page.locator("body").inner_text()
-        title = page.title()
+        # جرّب أحدث المقالات بالترتيب، وتجاوز أي مقال لا يحتوي
+        # أقسام الأسعار المطلوبة بدل الفشل الكامل.
+        article_url = None
+        text = None
+        title = None
+        errors = []
+        for candidate in candidates[:5]:
+            try:
+                page.goto(
+                    candidate["href"],
+                    wait_until="domcontentloaded",
+                    timeout=90000
+                )
+                page.wait_for_timeout(2000)
+                body = page.locator("body").inner_text()
+                if "أسعار بيع العملات مقابل الجنيه السوداني" not in body:
+                    errors.append(candidate["href"] + ": لا يحتوي قسم البيع")
+                    continue
+                if "متوسط اسعار العملات في السودان في السوق الموازي الشراء" not in body:
+                    errors.append(candidate["href"] + ": لا يحتوي قسم الشراء")
+                    continue
+                article_url = candidate["href"]
+                text = body
+                title = page.title()
+                break
+            except Exception as error:
+                errors.append(candidate["href"] + ": " + str(error))
 
         browser.close()
+
+        if article_url is None:
+            raise RuntimeError(
+                "تعذر استخراج الأسعار من أحدث مقالات عزة برس: "
+                + " | ".join(errors)
+            )
 
     print("ARTICLE:", title)
     print("URL:", article_url)
