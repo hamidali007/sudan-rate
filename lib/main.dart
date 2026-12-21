@@ -1,19 +1,16 @@
-
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
-Future<void> main() async {
-  WidgetsFlutterBinding.ensureInitialized();
+// بدون أي حزم خارجية: الاتصال بـ Supabase عبر REST مباشرة،
+// حتى ينجح البناء حتى لو أُعيد إنشاء مشروع أندرويد من الصفر.
+const String supabaseUrl = 'https://oapuddsaszhnmernkowu.supabase.co';
+const String supabaseKey = 'sb_publishable_gqxmW0Xk6klDzLobAWmZog_hqMV9Es0';
 
-  await Supabase.initialize(
-    url: 'https://oapuddsaszhnmernkowu.supabase.co',
-    anonKey: 'sb_publishable_gqxmW0Xk6klDzLobAWmZog_hqMV9Es0',
-  );
-
+void main() {
   runApp(const SudanRateApp());
 }
 
@@ -25,10 +22,7 @@ class SudanRateApp extends StatelessWidget {
     return MaterialApp(
       debugShowCheckedModeBanner: false,
       title: 'سعر السودان',
-      theme: ThemeData(
-        colorSchemeSeed: Colors.green,
-        useMaterial3: true,
-      ),
+      theme: ThemeData(colorSchemeSeed: Colors.green, useMaterial3: true),
       home: const HomePage(),
     );
   }
@@ -43,11 +37,7 @@ class CurrencyRate {
   String get buy => formatNumber(buyValue);
   String get sell => formatNumber(sellValue);
 
-  CurrencyRate({
-    required this.name,
-    required this.code,
-    required this.flag,
-  });
+  CurrencyRate({required this.name, required this.code, required this.flag});
 }
 
 String formatNumber(num? value) {
@@ -67,7 +57,9 @@ String formatNumber(num? value) {
 }
 
 double? parseRate(dynamic value) {
-  final number = value is num ? value.toDouble() : double.tryParse(value.toString());
+  final number = value is num
+      ? value.toDouble()
+      : double.tryParse(value.toString());
   return (number == null || number <= 0) ? null : number;
 }
 
@@ -79,24 +71,10 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> {
-  final supabase = Supabase.instance.client;
-
   final List<CurrencyRate> currencies = [
-    CurrencyRate(
-      name: 'الريال السعودي',
-      code: 'SAR',
-      flag: '🇸🇦',
-    ),
-    CurrencyRate(
-      name: 'الدولار الأمريكي',
-      code: 'USD',
-      flag: '🇺🇸',
-    ),
-    CurrencyRate(
-      name: 'الجنيه المصري',
-      code: 'EGP',
-      flag: '🇪🇬',
-    ),
+    CurrencyRate(name: 'الريال السعودي', code: 'SAR', flag: '🇸🇦'),
+    CurrencyRate(name: 'الدولار الأمريكي', code: 'USD', flag: '🇺🇸'),
+    CurrencyRate(name: 'الجنيه المصري', code: 'EGP', flag: '🇪🇬'),
   ];
 
   bool loading = false;
@@ -104,7 +82,9 @@ class _HomePageState extends State<HomePage> {
   DateTime? lastFetched;
   Timer? refreshTimer;
   bool showingCache = false;
-  final TextEditingController amountController = TextEditingController(text: '100');
+  final TextEditingController amountController = TextEditingController(
+    text: '100',
+  );
   String selectedCode = 'SAR';
   bool convertToSudanese = true;
 
@@ -129,9 +109,9 @@ class _HomePageState extends State<HomePage> {
 
   Future<void> loadCache() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString('cached_rates');
-      if (raw == null) return;
+      final file = File('${Directory.systemTemp.path}/cached_rates.json');
+      if (!await file.exists()) return;
+      final raw = await file.readAsString();
 
       final data = jsonDecode(raw) as Map<String, dynamic>;
       if (!mounted) return;
@@ -145,9 +125,7 @@ class _HomePageState extends State<HomePage> {
           }
         }
 
-        lastFetched = DateTime.tryParse(
-          data['updated_at']?.toString() ?? '',
-        );
+        lastFetched = DateTime.tryParse(data['updated_at']?.toString() ?? '');
         showingCache = true;
       });
     } catch (_) {
@@ -160,8 +138,6 @@ class _HomePageState extends State<HomePage> {
     DateTime? updated,
   ) async {
     try {
-      final prefs = await SharedPreferences.getInstance();
-
       final data = <String, dynamic>{
         for (final c in currencies)
           c.code: {
@@ -171,7 +147,8 @@ class _HomePageState extends State<HomePage> {
         'updated_at': updated?.toIso8601String(),
       };
 
-      await prefs.setString('cached_rates', jsonEncode(data));
+      await File('${Directory.systemTemp.path}/cached_rates.json')
+          .writeAsString(jsonEncode(data));
     } catch (_) {
       // فشل الحفظ لا يجب أن يعطل التطبيق.
     }
@@ -186,9 +163,21 @@ class _HomePageState extends State<HomePage> {
     });
 
     try {
-      final response = await supabase
-          .from('exchange_rates')
-          .select('currency, buy, sell, updated_at');
+      final client = HttpClient();
+      final request = await client.getUrl(
+        Uri.parse(
+          '$supabaseUrl/rest/v1/exchange_rates?select=currency,buy,sell,updated_at',
+        ),
+      );
+      request.headers.set('apikey', supabaseKey);
+      request.headers.set('Authorization', 'Bearer $supabaseKey');
+      final httpResponse = await request.close();
+      final body = await httpResponse.transform(utf8.decoder).join();
+      client.close();
+      if (httpResponse.statusCode != 200) {
+        throw Exception('تعذر جلب الأسعار (${httpResponse.statusCode}).');
+      }
+      final response = jsonDecode(body) as List<dynamic>;
 
       final Map<String, Map<String, dynamic>> results = {};
 
@@ -198,7 +187,7 @@ class _HomePageState extends State<HomePage> {
       for (final row in response) {
         final code = row['currency'].toString().toUpperCase();
 
-        results[code] = row;
+        results[code] = Map<String, dynamic>.from(row as Map);
 
         final buy = num.tryParse(row['buy'].toString()) ?? 0;
         final sell = num.tryParse(row['sell'].toString()) ?? 0;
@@ -207,13 +196,10 @@ class _HomePageState extends State<HomePage> {
           hasRealRates = true;
         }
 
-        final date = DateTime.tryParse(
-          row['updated_at']?.toString() ?? '',
-        );
+        final date = DateTime.tryParse(row['updated_at']?.toString() ?? '');
 
         if (date != null &&
-            (latestUpdate == null ||
-                date.isAfter(latestUpdate))) {
+            (latestUpdate == null || date.isAfter(latestUpdate))) {
           latestUpdate = date;
         }
       }
@@ -247,11 +233,8 @@ class _HomePageState extends State<HomePage> {
         setState(() {
           error = showingCache
               ? 'تعذر تحديث الأسعار الآن، '
-                  'تُعرض آخر أسعار محفوظة على جهازك.'
-              : e.toString().replaceFirst(
-                  'Exception: ',
-                  '',
-                );
+                    'تُعرض آخر أسعار محفوظة على جهازك.'
+              : e.toString().replaceFirst('Exception: ', '');
         });
       }
     } finally {
@@ -312,7 +295,8 @@ class _HomePageState extends State<HomePage> {
 
   Widget converterCard() {
     final currency = currencies.firstWhere((c) => c.code == selectedCode);
-    final amount = double.tryParse(amountController.text.replaceAll(',', '')) ?? 0;
+    final amount =
+        double.tryParse(amountController.text.replaceAll(',', '')) ?? 0;
     final rate = convertToSudanese ? currency.buyValue : currency.sellValue;
     String result = '--';
     if (amount > 0 && rate != null) {
@@ -327,29 +311,61 @@ class _HomePageState extends State<HomePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Text('حاسبة التحويل', style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold)),
+            const Text(
+              'حاسبة التحويل',
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 12),
             DropdownButtonFormField<String>(
               initialValue: selectedCode,
-              decoration: const InputDecoration(labelText: 'العملة', border: OutlineInputBorder()),
-              items: [for (final c in currencies) DropdownMenuItem(value: c.code, child: Text('${c.flag} ${c.name}'))],
+              decoration: const InputDecoration(
+                labelText: 'العملة',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (final c in currencies)
+                  DropdownMenuItem(
+                    value: c.code,
+                    child: Text('${c.flag} ${c.name}'),
+                  ),
+              ],
               onChanged: (v) => setState(() => selectedCode = v ?? 'SAR'),
             ),
             const SizedBox(height: 12),
             TextField(
               controller: amountController,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
-              decoration: InputDecoration(labelText: 'المبلغ بـ$fromLabel', border: const OutlineInputBorder()),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+              ],
+              decoration: InputDecoration(
+                labelText: 'المبلغ بـ$fromLabel',
+                border: const OutlineInputBorder(),
+              ),
               onChanged: (_) => setState(() {}),
             ),
             const SizedBox(height: 8),
             TextButton.icon(
-              onPressed: () => setState(() => convertToSudanese = !convertToSudanese),
+              onPressed: () =>
+                  setState(() => convertToSudanese = !convertToSudanese),
               icon: const Icon(Icons.swap_vert),
-              label: Text(convertToSudanese ? 'حوّل من الجنيه السوداني بدلاً من ذلك' : 'حوّل إلى الجنيه السوداني بدلاً من ذلك'),
+              label: Text(
+                convertToSudanese
+                    ? 'حوّل من الجنيه السوداني بدلاً من ذلك'
+                    : 'حوّل إلى الجنيه السوداني بدلاً من ذلك',
+              ),
             ),
-            Text('$result $toLabel', textAlign: TextAlign.center, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: Colors.green)),
+            Text(
+              '$result $toLabel',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 22,
+                fontWeight: FontWeight.bold,
+                color: Colors.green,
+              ),
+            ),
             const SizedBox(height: 6),
             Text(
               convertToSudanese ? 'محسوب بسعر الشراء' : 'محسوب بسعر البيع',
@@ -371,10 +387,7 @@ class _HomePageState extends State<HomePage> {
           children: [
             Row(
               children: [
-                Text(
-                  currency.flag,
-                  style: const TextStyle(fontSize: 32),
-                ),
+                Text(currency.flag, style: const TextStyle(fontSize: 32)),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Text(
@@ -385,10 +398,7 @@ class _HomePageState extends State<HomePage> {
                     ),
                   ),
                 ),
-                Text(
-                  currency.code,
-                  style: const TextStyle(color: Colors.grey),
-                ),
+                Text(currency.code, style: const TextStyle(color: Colors.grey)),
               ],
             ),
             const Divider(height: 28),
@@ -435,10 +445,7 @@ class _HomePageState extends State<HomePage> {
               ],
             ),
             const SizedBox(height: 8),
-            const Text(
-              'جنيه سوداني',
-              style: TextStyle(color: Colors.grey),
-            ),
+            const Text('جنيه سوداني', style: TextStyle(color: Colors.grey)),
           ],
         ),
       ),
@@ -489,9 +496,7 @@ class _HomePageState extends State<HomePage> {
                         ),
                       ),
                       SizedBox(height: 6),
-                      Text(
-                        'السوق الموازي مقابل الجنيه السوداني',
-                      ),
+                      Text('السوق الموازي مقابل الجنيه السوداني'),
                     ],
                   ),
                 ),
@@ -502,9 +507,7 @@ class _HomePageState extends State<HomePage> {
               if (loading) ...[
                 const LinearProgressIndicator(),
                 const SizedBox(height: 12),
-                const Center(
-                  child: Text('جارٍ تحديث الأسعار...'),
-                ),
+                const Center(child: Text('جارٍ تحديث الأسعار...')),
                 const SizedBox(height: 12),
               ],
 
@@ -521,10 +524,7 @@ class _HomePageState extends State<HomePage> {
                           size: 35,
                         ),
                         const SizedBox(height: 8),
-                        Text(
-                          error!,
-                          textAlign: TextAlign.center,
-                        ),
+                        Text(error!, textAlign: TextAlign.center),
                         const SizedBox(height: 10),
                         ElevatedButton.icon(
                           onPressed: loading ? null : fetchRates,
@@ -539,8 +539,7 @@ class _HomePageState extends State<HomePage> {
               staleWarning(),
               if (ratesAreStale) const SizedBox(height: 12),
               converterCard(),
-              for (final currency in currencies)
-                currencyCard(currency),
+              for (final currency in currencies) currencyCard(currency),
 
               const SizedBox(height: 12),
 
@@ -548,10 +547,7 @@ class _HomePageState extends State<HomePage> {
                 child: Text(
                   'آخر تحديث للأسعار: ${formatTime(lastFetched)}',
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: Colors.grey,
-                    fontSize: 12,
-                  ),
+                  style: const TextStyle(color: Colors.grey, fontSize: 12),
                 ),
               ),
 
@@ -569,10 +565,7 @@ class _HomePageState extends State<HomePage> {
               const Text(
                 'الأسعار استرشادية وقد تختلف حسب المكتب والوقت.',
                 textAlign: TextAlign.center,
-                style: TextStyle(
-                  color: Colors.grey,
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: Colors.grey, fontSize: 12),
               ),
             ],
           ),
